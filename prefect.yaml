@@ -1,0 +1,33 @@
+name: calango-agro
+prefect-version: 3.7.6
+
+build: null
+push: null
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: /app
+
+deployments:
+  - name: coleta-climatica-diaria
+    description: "Coleta climatica diaria (Open-Meteo e OpenWeatherMap) com validacao cruzada e auditoria."
+    entrypoint: src/calango/flows/coleta.py:coleta_climatica_flow
+    parameters:
+      origem_cenario: REAL
+    work_pool:
+      name: calango-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules:
+      - cron: "0 6 * * *"
+        timezone: "America/Sao_Paulo"
+        active: true
+
+  - name: calculo-indenizacao-auto
+    description: "Calculo de indenizacoes, alertas e conferencia manual disparado exclusivamente por Automation."
+    entrypoint: src/calango/flows/indenizacao.py:calculo_indenizacao_flow
+    work_pool:
+      name: calango-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules: []
+

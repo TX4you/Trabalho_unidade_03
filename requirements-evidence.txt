@@ -1,0 +1,4 @@
+# Dependencias opcionais de host para geracao do evidencias.pdf
+reportlab==4.3.1
+Pillow==11.1.0
+

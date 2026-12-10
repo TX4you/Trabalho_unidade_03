@@ -1,0 +1,140 @@
+x-worker-common: &worker-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: calango-agro-worker:3.7.6
+  depends_on:
+    prefect-server:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+  environment:
+    TZ: ${TZ:-America/Sao_Paulo}
+    PREFECT_API_URL: http://prefect-server:4200/api
+    CALANGO_DB_HOST: postgres
+    CALANGO_DB_PORT: "5432"
+    CALANGO_DB_NAME: ${CALANGO_DB_NAME:-calango_agro}
+    CALANGO_DB_USER: ${CALANGO_DB_USER:?CALANGO_DB_USER obrigatorio}
+    CALANGO_DB_PASSWORD: ${CALANGO_DB_PASSWORD:?CALANGO_DB_PASSWORD obrigatorio}
+    COLETA_MAX_WORKERS: ${COLETA_MAX_WORKERS:-10}
+    OPEN_METEO_MAX_RPS: ${OPEN_METEO_MAX_RPS:-5.0}
+    OPENWEATHER_MAX_RPS: ${OPENWEATHER_MAX_RPS:-0.8}
+    HTTP_CONNECT_TIMEOUT_SECONDS: ${HTTP_CONNECT_TIMEOUT_SECONDS:-5}
+    HTTP_READ_TIMEOUT_SECONDS: ${HTTP_READ_TIMEOUT_SECONDS:-15}
+    CARTEIRA_CSV_PATH: /app/carteira.csv
+  networks:
+    - calango-net
+  restart: unless-stopped
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - "import pathlib, sys; sys.exit(0 if any('prefect worker start' in (p / 'cmdline').read_bytes().decode('utf-8', 'ignore').replace('\\x00', ' ') for p in pathlib.Path('/proc').iterdir() if p.name.isdigit()) else 1)"
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 20s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: calango-postgres
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER obrigatorio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD obrigatorio}
+      POSTGRES_DB: postgres
+      PREFECT_DB_NAME: ${PREFECT_DB_NAME:-prefect}
+      PREFECT_DB_USER: ${PREFECT_DB_USER:?PREFECT_DB_USER obrigatorio}
+      PREFECT_DB_PASSWORD: ${PREFECT_DB_PASSWORD:?PREFECT_DB_PASSWORD obrigatorio}
+      CALANGO_DB_NAME: ${CALANGO_DB_NAME:-calango_agro}
+      CALANGO_DB_USER: ${CALANGO_DB_USER:?CALANGO_DB_USER obrigatorio}
+      CALANGO_DB_PASSWORD: ${CALANGO_DB_PASSWORD:?CALANGO_DB_PASSWORD obrigatorio}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - calango-net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "pg_isready -U ${PREFECT_DB_USER} -d ${PREFECT_DB_NAME:-prefect} && pg_isready -U ${CALANGO_DB_USER} -d ${CALANGO_DB_NAME:-calango_agro}"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  prefect-server:
+    image: prefecthq/prefect:3.7.6-python3.12
+    container_name: calango-prefect-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+      PREFECT_SERVER_API_PORT: "4200"
+      PREFECT_UI_API_URL: http://localhost:${PREFECT_PORT:-4200}/api
+      PREFECT_SERVER_DATABASE_CONNECTION_URL: postgresql+asyncpg://${PREFECT_DB_USER}:${PREFECT_DB_PASSWORD}@postgres:5432/${PREFECT_DB_NAME:-prefect}
+      PREFECT_SERVER_ENCRYPTION_KEY: ${PREFECT_SERVER_ENCRYPTION_KEY:-}
+    command: prefect server start
+    ports:
+      - "127.0.0.1:${PREFECT_PORT:-4200}:4200"
+    networks:
+      - calango-net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker-1:
+    <<: *worker-common
+    container_name: calango-worker-1
+    command: prefect worker start --pool ${WORK_POOL_NAME:-calango-pool} --type process --name worker-1
+
+  worker-2:
+    <<: *worker-common
+    container_name: calango-worker-2
+    command: prefect worker start --pool ${WORK_POOL_NAME:-calango-pool} --type process --name worker-2
+
+  bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: calango-agro-worker:3.7.6
+    container_name: calango-bootstrap
+    profiles:
+      - bootstrap
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      PREFECT_API_URL: http://prefect-server:4200/api
+      WORK_POOL_NAME: ${WORK_POOL_NAME:-calango-pool}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+    command: python /app/scripts/bootstrap.py
+    networks:
+      - calango-net
+    restart: "no"
+
+networks:
+  calango-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+

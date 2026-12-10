@@ -1,0 +1,25 @@
+# Nunca incorporar credenciais ou segredos na imagem
+.env
+.env.*
+!.env.example
+
+# Controle de versão e documentação acadêmica
+.git/
+.gitignore
+docs/
+README.md
+evidencias.pdf
+Atividade 03 - Prefect.pdf
+
+# Artefatos locais de desenvolvimento
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.vscode/
+.idea/
+.DS_Store
+*.log
+*.tmp
+

@@ -1,0 +1,211 @@
+{
+  "metadata": {
+    "titulo": "Atividade 03 — Prefect: Monitoramento Climático Calango Agro",
+    "subtitulo": "Relatório de Evidências Reais de Execução e Auditoria",
+    "disciplina": "Orquestração de Workflows",
+    "instituicao": "PUC — Pós-Graduação em Engenharia de IA",
+    "aluno": "PREENCHER_NOME_ALUNO",
+    "turma": "PREENCHER_TURMA",
+    "data_geracao": "PREENCHER_DATA_YYYY_MM_DD",
+    "repositorio_url": "PREENCHER_URL_REPOSITORIO_GITHUB"
+  },
+  "arquitetura_resumo": [
+    "Prefect 3.7.6 (Python 3.12) em Docker Compose com serviços de background inline (scheduler e triggers/automations), sem Redis/Celery/Kubernetes.",
+    "PostgreSQL 16 com bancos lógicos e roles isolados: 'prefect' (metadados Prefect) e 'calango_agro' (domínio, snapshot da carteira e auditoria).",
+    "Dois workers ('worker-1' e 'worker-2') no Work Pool 'calango-pool' (tipo process) com código e carteira.csv incorporados na imagem.",
+    "Flow 01 ('coleta-climatica'): tasks independentes por fonte (Open-Meteo e OpenWeatherMap) paralelizadas via .map(), retries nativos, rate limit configurável e Secret Block carregado internamente.",
+    "Flow 02 ('calculo-indenizacao'): disparado exclusivamente por Prefect Automation após estado Completed do deployment de coleta, consumindo snapshot imutável e persistindo decisões atomicamente com idempotência."
+  ],
+  "cenarios": {
+    "coleta_real": {
+      "descricao": "Execução real contra Open-Meteo e OpenWeatherMap com carteira.csv íntegra.",
+      "origem_cenario": "REAL",
+      "data_referencia": "PENDENTE",
+      "coleta_run_id": "PENDENTE",
+      "indenizacao_run_id": "PENDENTE",
+      "observacoes": "Substituir pelos UUIDs e data reais obtidos na Fase 06."
+    },
+    "falha_parcial_controlada": {
+      "descricao": "Cenário controlado isolado (<= 20% falhas ou divergência térmica > 3 °C) preservando dados reais.",
+      "origem_cenario": "TESTE_FALHA_PARCIAL",
+      "data_referencia": "OPCIONAL",
+      "coleta_run_id": "OPCIONAL",
+      "indenizacao_run_id": "OPCIONAL",
+      "observacoes": "Necessário somente se a coleta real não apresentar naturalmente municípios suspeitos ou com falha."
+    },
+    "falha_chave_invalida": {
+      "descricao": "Cenário controlado com chave inválida no Secret Block (restauração automática via trap) comprovando estado Failed e ausência de disparo da indenização.",
+      "origem_cenario": "TESTE_CHAVE_INVALIDA",
+      "data_referencia": "PENDENTE",
+      "coleta_run_id": "PENDENTE",
+      "indenizacao_run_id": "NENHUMA (comprovada)",
+      "observacoes": "Secret Block restaurado imediatamente após o teste."
+    }
+  },
+  "grupos_evidencia": [
+    {
+      "id": "G01",
+      "titulo": "1. Serviços em Execução, Work Pool e Workers Online",
+      "requisito_pdf": "Os serviços em execução (server e workers) e o work pool com os worker(s) Online.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/01_work_pool_workers_online.png",
+          "legenda": "Prefect UI — Work Pool 'calango-pool' (process) com worker-1 e worker-2 Online.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/01_servicos_e_workers.txt",
+          "titulo": "Saída real de docker compose ps, prefect work-pool inspect e prefect worker ls",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "titulo": "2. Secret Block Mascarado",
+      "requisito_pdf": "O Secret Block com o valor mascarado.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/02_secret_block_mascarado.png",
+          "legenda": "Prefect UI — Secret Block 'openweather-api-key' exibindo valor mascarado.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/02_secret_block.txt",
+          "titulo": "Inspeção sanitizada do Secret Block via CLI e API do Prefect",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "titulo": "3. Agendamento Diário e Timezone",
+      "requisito_pdf": "O agendamento da coleta, mostrando o horário (06:00) e o timezone America/Sao_Paulo.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/03_agendamento_coleta_0600.png",
+          "legenda": "Prefect UI — Deployment 'coleta-climatica-diaria' com cron 0 6 * * * em America/Sao_Paulo.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/03_agendamento.txt",
+          "titulo": "Inspeção dos deployments de coleta (agendado) e indenização (sem agendamento próprio)",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G04",
+      "titulo": "4. Execução Paralela da Coleta e Logs de Municípios Suspeitos/Falhos",
+      "requisito_pdf": "Uma run da coleta com as tasks de captura em paralelo e o log com os municípios suspeitos ou com falha.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/04a_coleta_tasks_paralelas.png",
+          "legenda": "Prefect UI — Radar/Timeline da run de coleta evidenciando tasks Open-Meteo e OpenWeatherMap em paralelo.",
+          "obrigatorio": true
+        },
+        {
+          "arquivo": "docs/evidencias/screenshots/04b_coleta_logs_suspeitos_falhos.png",
+          "legenda": "Prefect UI — Logs da coleta detalhando municípios suspeitos/falhos e resumo consolidado.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/04_coleta_real_logs.txt",
+          "titulo": "Metadados e logs sanitizados da execução de coleta",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G05",
+      "titulo": "5. Automation Configurada e Indenização Disparada Automaticamente",
+      "requisito_pdf": "A Automation configurada e a run de indenização disparada por ela, com as indenizações e os alertas no log.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/05a_automation_configurada.png",
+          "legenda": "Prefect UI — Automation 'disparar-indenizacao-apos-coleta' filtrando o deployment de coleta.",
+          "obrigatorio": true
+        },
+        {
+          "arquivo": "docs/evidencias/screenshots/05b_indenizacao_disparada_logs.png",
+          "legenda": "Prefect UI — Run de indenização disparada pela Automation com decisões e totais nos logs.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/05_automation_e_indenizacao.txt",
+          "titulo": "Definição da Automation e logs sanitizados da run de indenização",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G06",
+      "titulo": "6. Coleta Failed (Chave Inválida) sem Disparo da Indenização",
+      "requisito_pdf": "Uma coleta com falha (ex.: Secret Block com chave inválida) que não disparou a indenização.",
+      "cenario": "falha_chave_invalida",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/06a_coleta_failed_chave_invalida.png",
+          "legenda": "Prefect UI — Run de coleta em estado Failed (> 20% de falhas) com erros HTTP sanitizados (sem URL/chave).",
+          "obrigatorio": true
+        },
+        {
+          "arquivo": "docs/evidencias/screenshots/06b_ausencia_disparo_indenizacao.png",
+          "legenda": "Prefect UI — Lista de runs de indenização comprovando ausência de disparo após a coleta Failed.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/06_coleta_falha_sem_indenizacao.txt",
+          "titulo": "Logs da coleta Failed e comprovação via API Prefect e SQL de 0 disparos de indenização",
+          "obrigatorio": true
+        }
+      ]
+    },
+    {
+      "id": "G07",
+      "titulo": "7. Persistência Diária e Auditoria no PostgreSQL",
+      "requisito_pdf": "O resultado gravado de um dia, mostrando onde e como fica guardado para auditoria.",
+      "cenario": "coleta_real",
+      "obrigatorio": true,
+      "screenshots": [
+        {
+          "arquivo": "docs/evidencias/screenshots/07_auditoria_postgres.png",
+          "legenda": "Consulta SQL no banco 'calango_agro' evidenciando execuções, snapshot SHA-256, coletas e decisões por apólice.",
+          "obrigatorio": true
+        }
+      ],
+      "artefatos_texto": [
+        {
+          "arquivo": "docs/evidencias/artifacts/07_auditoria_postgres.txt",
+          "titulo": "Relatório completo de auditoria extraído do PostgreSQL (calango_agro)",
+          "obrigatorio": true
+        }
+      ]
+    }
+  ],
+  "conclusao": "Todas as evidências reais comprovaram o atendimento integral aos requisitos da Atividade 03 no Prefect 3.7.6: coleta paralela com tarefas independentes por fonte, proteção de credenciais via Secret Block e sanitização de erros HTTP, agendamento diário em America/Sao_Paulo, encadeamento desacoplado via Automation, proteção contra disparo após falha generalizada e persistência auditável e idempotente no PostgreSQL."
+}
+

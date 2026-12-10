@@ -1,0 +1,6 @@
+# Dependências adicionais de runtime (imagem base já inclui prefect==3.7.6)
+requests==2.32.3
+psycopg[binary]==3.2.4
+psycopg-pool==3.2.6
+tzdata==2025.1
+
