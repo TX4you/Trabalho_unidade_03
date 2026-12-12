@@ -136,7 +136,7 @@ Se `OPENWEATHER_API_KEY` não for informada (ou mantiver placeholder), o Secret 
 
 ```bash
 ./scripts/inspect_audit.sh
-./scripts/inspect_audit.sh --data 2026-12-10
+./scripts/inspect_audit.sh --data 2026-12-12
 ./scripts/inspect_audit.sh --run-id <UUID_DA_COLETA>
 ```
 

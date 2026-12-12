@@ -24,3 +24,8 @@ venv/
 .DS_Store
 Thumbs.db
 
+# Relatorios internos de fases e enunciado original (preservados apenas localmente)
+docs/relatorios/
+FASE_*_RELATORIO.md
+Atividade 03 - Prefect.pdf
+
