@@ -13,7 +13,7 @@ WATCH="false"
 
 usage() {
   cat <<'EOF'
-Uso: ./scripts/run_coleta.sh [--cenario REAL|TESTE_FALHA_PARCIAL|TESTE_CHAVE_INVALIDA] [--csv-path CAMINHO] [--watch]
+Uso: ./scripts/run_coleta.sh [--cenario REAL|TESTE_FALHA_PARCIAL|TESTE_CHAVE_INVALIDA|TESTE_ALERTA] [--csv-path CAMINHO] [--watch]
 EOF
 }
 
@@ -42,6 +42,15 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+case "$CENARIO" in
+  REAL|TESTE_FALHA_PARCIAL|TESTE_CHAVE_INVALIDA|TESTE_ALERTA)
+    ;;
+  *)
+    echo "[ERRO] --cenario invalido: '${CENARIO}'. Valores permitidos: REAL, TESTE_FALHA_PARCIAL, TESTE_CHAVE_INVALIDA, TESTE_ALERTA." >&2
+    exit 1
+    ;;
+esac
 
 CMD=(
   docker compose exec -T worker-1

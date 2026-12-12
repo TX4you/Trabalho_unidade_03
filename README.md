@@ -191,14 +191,10 @@ Não são realizados pagamentos reais.
 Consulte o roteiro detalhado em [docs/evidencias/GUIA_CAPTURAS.md](docs/evidencias/GUIA_CAPTURAS.md):
 
 1. Execute a coleta real (`./scripts/run_coleta.sh --cenario REAL --watch`) e aguarde o disparo automático da indenização.
-2. Execute a coleta de artefatos sanitizados e o cenário controlado de chave inválida (que pausa o agendamento, executa o teste isolado com `origem_cenario=TESTE_CHAVE_INVALIDA` e restaura automaticamente chave e agendamento via `trap`):
-   ```bash
-   ./scripts/collect_evidence.sh \
-     --coleta-run-id <UUID_COLETA_REAL> \
-     --indenizacao-run-id <UUID_INDENIZACAO_REAL> \
-     --data <YYYY-MM-DD> \
-     --cenario-chave-invalida
-   ```
+2. Execute os cenários controlados isolados (todos preservam `carteira.csv`, o Secret Block real `openweather-api-key`, o agendamento das 06:00 e os dados `REAL` já persistidos):
+   - `./scripts/run_coleta.sh --cenario TESTE_FALHA_PARCIAL --watch` (4/20 municípios com falha no OpenWeatherMap = 20%, `Completed`, `>= 8` apólices em `CONFERENCIA_MANUAL`)
+   - `./scripts/run_coleta.sh --cenario TESTE_ALERTA --watch` (cenário determinístico com apólices em `ALERTA` preventivo)
+   - `./scripts/collect_evidence.sh --coleta-run-id <UUID_REAL> --indenizacao-run-id <UUID_IND_REAL> --falha-parcial-run-id <UUID_FP> --alerta-run-id <UUID_AL> --alerta-indenizacao-run-id <UUID_AL_IND> --data <YYYY-MM-DD> --cenario-chave-invalida` (utiliza o Secret Block exclusivo `openweather-api-key-invalida`, sem alterar a chave real nem o schedule, e comprova ausência de disparo da indenização via verificação paginada na API Prefect e SQL)
 3. Capture os screenshots reais listados em `docs/evidencias/GUIA_CAPTURAS.md` e revise-os visualmente (legibilidade e ausência de segredos).
 4. Preencha `metadata` e `cenarios` em `docs/evidencias/manifest.json` e gere o PDF definitivo:
    ```bash
@@ -210,12 +206,12 @@ Consulte o roteiro detalhado em [docs/evidencias/GUIA_CAPTURAS.md](docs/evidenci
 
 ## 9. Recuperação de Falhas e Encerramento Seguro
 
-### Recuperação manual após interrupção no cenário de chave inválida (caso o `trap` falhe)
+### Reprovisionamento idempotente de recursos Prefect
+
+Caso precise sincronizar Work Pool, Secret Blocks (`openweather-api-key` e `openweather-api-key-invalida`), deployments ou Automation sem perder dados:
 
 ```bash
 docker compose --profile bootstrap run --rm bootstrap
-docker compose exec -T worker-1 prefect deployment schedule resume "coleta-climatica/coleta-climatica-diaria" --all
-docker compose exec -T worker-1 prefect deployment inspect "coleta-climatica/coleta-climatica-diaria"
 ```
 
 ### Encerramento seguro do ambiente

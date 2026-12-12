@@ -23,17 +23,24 @@ mkdir -p "$OUT_DIR"
 COLETA_RUN_ID=""
 INDENIZACAO_RUN_ID=""
 FALHA_RUN_ID=""
+FALHA_PARCIAL_RUN_ID=""
+ALERTA_RUN_ID=""
+ALERTA_INDENIZACAO_RUN_ID=""
 DATA_REF=""
 RUN_INVALID_KEY_TEST="false"
+AUTOMATION_SETTLE_SECONDS="${AUTOMATION_SETTLE_SECONDS:-10}"
 
 usage() {
   cat <<'EOF'
 Uso: ./scripts/collect_evidence.sh [opcoes]
-  --coleta-run-id UUID         ID da run Completed de coleta real
-  --indenizacao-run-id UUID    ID da run de indenizacao disparada pela Automation
-  --falha-run-id UUID          ID da run Failed de coleta (chave invalida)
-  --data YYYY-MM-DD            Data de referencia para auditoria SQL
-  --cenario-chave-invalida     Executa cenario controlado com chave invalida e restauracao automatica via trap
+  --coleta-run-id UUID              ID da run Completed de coleta REAL
+  --indenizacao-run-id UUID         ID da run de indenizacao disparada pela Automation (REAL)
+  --falha-run-id UUID               ID da run Failed de coleta (TESTE_CHAVE_INVALIDA)
+  --falha-parcial-run-id UUID       ID da run Completed de falha parcial (TESTE_FALHA_PARCIAL)
+  --alerta-run-id UUID              ID da run Completed de alerta controlado (TESTE_ALERTA)
+  --alerta-indenizacao-run-id UUID  ID da run de indenizacao do cenario TESTE_ALERTA
+  --data YYYY-MM-DD                 Data de referencia para auditoria SQL
+  --cenario-chave-invalida          Executa TESTE_CHAVE_INVALIDA com Secret Block dedicado (nao altera chave real nem schedule)
 EOF
 }
 
@@ -49,6 +56,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --falha-run-id)
       FALHA_RUN_ID="${2:?Informe --falha-run-id}"
+      shift 2
+      ;;
+    --falha-parcial-run-id)
+      FALHA_PARCIAL_RUN_ID="${2:?Informe --falha-parcial-run-id}"
+      shift 2
+      ;;
+    --alerta-run-id)
+      ALERTA_RUN_ID="${2:?Informe --alerta-run-id}"
+      shift 2
+      ;;
+    --alerta-indenizacao-run-id)
+      ALERTA_INDENIZACAO_RUN_ID="${2:?Informe --alerta-indenizacao-run-id}"
       shift 2
       ;;
     --data)
@@ -84,30 +103,9 @@ sys.stdout.write(text)
 '
 }
 
-restore_secret_and_schedule() {
-  echo "[RESTORE] Restaurando Secret Block openweather-api-key e reativando schedule via bootstrap..."
-  docker compose --profile bootstrap run --rm bootstrap >/dev/null 2>&1 || {
-    echo "[ALERTA] Falha na restauracao automatica. Execute manualmente:" >&2
-    echo "         docker compose --profile bootstrap run --rm bootstrap" >&2
-    echo "         docker compose exec -T worker-1 prefect deployment schedule resume 'coleta-climatica/coleta-climatica-diaria' --all" >&2
-    return 0
-  }
-  echo "[RESTORE] Secret Block e agendamento restaurados com sucesso."
-}
-
 if [[ "$RUN_INVALID_KEY_TEST" == "true" ]]; then
-  echo "[CENARIO CONTROLADO] Iniciando teste de falha com chave invalida (restauracao garantida via trap)..."
-  trap restore_secret_and_schedule EXIT INT TERM
-
-  echo "[CENARIO CONTROLADO] Pausando agendamento da coleta durante a janela do teste..."
-  docker compose exec -T worker-1 prefect deployment schedule pause \
-    "coleta-climatica/coleta-climatica-diaria" --all || true
-
-  docker compose exec -T worker-1 python -c '
-from prefect.blocks.system import Secret
-Secret(value="CHAVE_INVALIDA_TESTE_CONTROLADO").save("openweather-api-key", overwrite=True)
-print("[OK] Secret Block alterado temporariamente para teste controlado.")
-'
+  echo "[CENARIO CONTROLADO] Executando TESTE_CHAVE_INVALIDA com Secret Block dedicado 'openweather-api-key-invalida'..."
+  echo "[INFO] O Secret Block real 'openweather-api-key' e o agendamento regular nao sao alterados."
 
   RUN_OUTPUT="$(./scripts/run_coleta.sh --cenario TESTE_CHAVE_INVALIDA --watch 2>&1 || true)"
   echo "$RUN_OUTPUT" | sanitize_stream > "${OUT_DIR}/06_execucao_chave_invalida_cli.txt"
@@ -118,8 +116,8 @@ print("[OK] Secret Block alterado temporariamente para teste controlado.")
     echo "[INFO] Run de falha detectada: ${FALHA_RUN_ID}"
   fi
 
-  restore_secret_and_schedule
-  trap - EXIT INT TERM
+  echo "[INFO] Aguardando ${AUTOMATION_SETTLE_SECONDS}s para consolidacao assincrona do motor de eventos do Prefect..."
+  sleep "${AUTOMATION_SETTLE_SECONDS}"
 fi
 
 echo "[G01] Coletando servicos, Work Pool e workers Online..."
@@ -226,26 +224,77 @@ if [[ -n "$FALHA_RUN_ID" ]]; then
     echo "=== FLOW RUN FALHA LOGS ==="
     docker compose exec -T worker-1 prefect flow-run logs "$FALHA_RUN_ID"
     echo ""
-    echo "=== VERIFICACAO DE AUSENCIA DE DISPARO DE INDENIZACAO (PREFECT API) ==="
+    echo "=== VERIFICACAO PAGINADA DE AUSENCIA DE DISPARO DE INDENIZACAO (PREFECT API) ==="
     docker compose exec -T worker-1 python -c "
 import asyncio, json
 import prefect
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import FlowRunFilter, FlowRunFilterDeploymentId
+
 async def main():
     async with get_client() as client:
         dep = await client.read_deployment_by_name('calculo-indenizacao/calculo-indenizacao-auto')
-        runs = await client.read_flow_runs(
-            flow_run_filter=FlowRunFilter(deployment_id=FlowRunFilterDeploymentId(any_=[dep.id]))
-        )
-        matched = [str(r.id) for r in runs if str((r.parameters or {}).get('coleta_run_id', '')) == '${FALHA_RUN_ID}']
-        print(json.dumps({'falha_coleta_run_id': '${FALHA_RUN_ID}', 'indenizacoes_disparadas': matched, 'quantidade': len(matched)}, indent=2))
+        matched = []
+        total_inspecionadas = 0
+        limit = 200
+        offset = 0
+        while True:
+            batch = await client.read_flow_runs(
+                flow_run_filter=FlowRunFilter(deployment_id=FlowRunFilterDeploymentId(any_=[dep.id])),
+                limit=limit,
+                offset=offset,
+            )
+            total_inspecionadas += len(batch)
+            for r in batch:
+                if str((r.parameters or {}).get('coleta_run_id', '')) == '${FALHA_RUN_ID}':
+                    matched.append(str(r.id))
+            if len(batch) < limit:
+                break
+            offset += limit
+        print(json.dumps({
+            'falha_coleta_run_id': '${FALHA_RUN_ID}',
+            'total_runs_indenizacao_inspecionadas': total_inspecionadas,
+            'indenizacoes_disparadas': matched,
+            'quantidade': len(matched),
+        }, indent=2))
+
 asyncio.run(main())
 "
     echo ""
     echo "=== VERIFICACAO DE AUSENCIA DE DECISOES NO POSTGRESQL ==="
     ./scripts/inspect_audit.sh --run-id "$FALHA_RUN_ID"
   } | sanitize_stream > "${OUT_DIR}/06_coleta_falha_sem_indenizacao.txt"
+fi
+
+if [[ -n "$FALHA_PARCIAL_RUN_ID" ]]; then
+  echo "[CONTROLADO] Coletando logs de TESTE_FALHA_PARCIAL (${FALHA_PARCIAL_RUN_ID})..."
+  {
+    echo "=== FLOW RUN TESTE_FALHA_PARCIAL ==="
+    docker compose exec -T worker-1 prefect flow-run inspect "$FALHA_PARCIAL_RUN_ID"
+    echo ""
+    docker compose exec -T worker-1 prefect flow-run logs "$FALHA_PARCIAL_RUN_ID"
+    echo ""
+    ./scripts/inspect_audit.sh --run-id "$FALHA_PARCIAL_RUN_ID"
+  } | sanitize_stream > "${OUT_DIR}/04c_teste_falha_parcial.txt"
+fi
+
+if [[ -n "$ALERTA_RUN_ID" ]]; then
+  echo "[CONTROLADO] Coletando logs de TESTE_ALERTA (${ALERTA_RUN_ID})..."
+  {
+    echo "=== FLOW RUN TESTE_ALERTA ==="
+    docker compose exec -T worker-1 prefect flow-run inspect "$ALERTA_RUN_ID"
+    echo ""
+    docker compose exec -T worker-1 prefect flow-run logs "$ALERTA_RUN_ID"
+    if [[ -n "$ALERTA_INDENIZACAO_RUN_ID" ]]; then
+      echo ""
+      echo "=== FLOW RUN INDENIZACAO TESTE_ALERTA (${ALERTA_INDENIZACAO_RUN_ID}) ==="
+      docker compose exec -T worker-1 prefect flow-run inspect "$ALERTA_INDENIZACAO_RUN_ID"
+      echo ""
+      docker compose exec -T worker-1 prefect flow-run logs "$ALERTA_INDENIZACAO_RUN_ID"
+    fi
+    echo ""
+    ./scripts/inspect_audit.sh --run-id "$ALERTA_RUN_ID"
+  } | sanitize_stream > "${OUT_DIR}/05c_teste_alerta.txt"
 fi
 
 echo "[G07] Coletando auditoria consolidada do PostgreSQL..."

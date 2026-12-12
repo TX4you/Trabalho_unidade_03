@@ -11,7 +11,12 @@ from prefect.runtime import flow_run as prefect_flow_run
 from prefect.task_runners import ThreadPoolTaskRunner
 from prefect.tasks import exponential_backoff
 
-from calango.config import get_coleta_max_workers, load_settings, resolve_reference_date
+from calango.config import (
+    get_coleta_max_workers,
+    load_settings,
+    resolve_reference_date,
+    validate_scenario,
+)
 from calango.csv_loader import carregar_carteira
 from calango.db import (
     criar_execucao_e_snapshot,
@@ -112,12 +117,14 @@ def registrar_execucao_e_snapshot_task(
 def coletar_open_meteo_task(
     municipio: Municipio,
     data_referencia: date,
+    origem_cenario: str = "REAL",
 ) -> OpenMeteoResult:
     settings = load_settings()
     return fetch_open_meteo(
         municipio=municipio,
         data_referencia=data_referencia,
         settings=settings,
+        origem_cenario=origem_cenario,
     )
 
 
@@ -127,9 +134,16 @@ def coletar_open_meteo_task(
     retry_delay_seconds=exponential_backoff(backoff_factor=2),
     retry_condition_fn=_should_retry_weather_error,
 )
-def coletar_openweather_task(municipio: Municipio) -> OpenWeatherResult:
+def coletar_openweather_task(
+    municipio: Municipio,
+    origem_cenario: str = "REAL",
+) -> OpenWeatherResult:
     settings = load_settings()
-    return fetch_openweather(municipio=municipio, settings=settings)
+    return fetch_openweather(
+        municipio=municipio,
+        settings=settings,
+        origem_cenario=origem_cenario,
+    )
 
 
 @task(name="consolidar-e-persistir-coleta")
@@ -232,6 +246,7 @@ def coleta_climatica_flow(
 ) -> dict[str, str | int | bool]:
     """Flow 01: coleta dados climaticos em paralelo, consolida, persiste e valida limiar de falhas."""
     logger = get_run_logger()
+    cenario_validado = validate_scenario(origem_cenario)
     data_ref = resolve_reference_date(data_referencia)
     coleta_run_id = _resolve_coleta_run_id()
 
@@ -239,7 +254,7 @@ def coleta_climatica_flow(
         "Iniciando coleta climatica | coleta_run_id=%s | data_referencia=%s | cenario=%s",
         coleta_run_id,
         data_ref.isoformat(),
-        origem_cenario,
+        cenario_validado,
     )
 
     carteira = carregar_carteira_task(csv_path=csv_path)
@@ -247,15 +262,19 @@ def coleta_climatica_flow(
         coleta_run_id=coleta_run_id,
         data_referencia=data_ref,
         carteira=carteira,
-        origem_cenario=origem_cenario,
+        origem_cenario=cenario_validado,
     )
 
     try:
         om_futures = coletar_open_meteo_task.map(
             carteira.municipios,
             data_referencia=unmapped(data_ref),
+            origem_cenario=unmapped(cenario_validado),
         )
-        owm_futures = coletar_openweather_task.map(carteira.municipios)
+        owm_futures = coletar_openweather_task.map(
+            carteira.municipios,
+            origem_cenario=unmapped(cenario_validado),
+        )
 
         om_outcomes = [_extract_outcome(fut) for fut in om_futures]
         owm_outcomes = [_extract_outcome(fut) for fut in owm_futures]

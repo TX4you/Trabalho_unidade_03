@@ -10,6 +10,26 @@ from zoneinfo import ZoneInfo
 TZ_NAME = "America/Sao_Paulo"
 TZ_SAO_PAULO = ZoneInfo(TZ_NAME)
 OPENWEATHER_SECRET_BLOCK_NAME = "openweather-api-key"
+OPENWEATHER_INVALID_SECRET_BLOCK_NAME = "openweather-api-key-invalida"
+ALLOWED_SCENARIOS = frozenset(
+    {
+        "REAL",
+        "TESTE_FALHA_PARCIAL",
+        "TESTE_CHAVE_INVALIDA",
+        "TESTE_ALERTA",
+    }
+)
+
+
+def validate_scenario(origem_cenario: str | None) -> str:
+    """Valida origem_cenario contra a lista permitida, mantendo REAL como padrao."""
+    normalized = (origem_cenario or "REAL").strip().upper()
+    if normalized not in ALLOWED_SCENARIOS:
+        permitidos = ", ".join(sorted(ALLOWED_SCENARIOS))
+        raise ValueError(
+            f"origem_cenario invalido: '{origem_cenario}'. Valores permitidos: {permitidos}."
+        )
+    return normalized
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:

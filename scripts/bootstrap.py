@@ -17,6 +17,8 @@ from prefect.exceptions import ObjectNotFound
 
 WORK_POOL_NAME = os.getenv("WORK_POOL_NAME", "calango-pool").strip() or "calango-pool"
 SECRET_BLOCK_NAME = "openweather-api-key"
+INVALID_SECRET_BLOCK_NAME = "openweather-api-key-invalida"
+INVALID_SECRET_TEST_VALUE = "CHAVE_INVALIDA_TESTE_CONTROLADO"
 COLETA_DEPLOYMENT_FQN = "coleta-climatica/coleta-climatica-diaria"
 INDENIZACAO_DEPLOYMENT_FQN = "calculo-indenizacao/calculo-indenizacao-auto"
 AUTOMATION_NAME = "disparar-indenizacao-apos-coleta"
@@ -76,6 +78,16 @@ async def ensure_secret_block() -> None:
     raise RuntimeError(
         f"Secret Block '{SECRET_BLOCK_NAME}' nao existe e OPENWEATHER_API_KEY nao foi "
         "informada no ambiente. Configure OPENWEATHER_API_KEY no .env para o provisionamento inicial."
+    )
+
+
+async def ensure_invalid_secret_block() -> None:
+    """Provisiona idempotentemente o Secret Block exclusivo para o cenario TESTE_CHAVE_INVALIDA."""
+    secret = Secret(value=INVALID_SECRET_TEST_VALUE)
+    await secret.asave(name=INVALID_SECRET_BLOCK_NAME, overwrite=True)
+    print(
+        f"[OK] Secret Block controlado '{INVALID_SECRET_BLOCK_NAME}' provisionado "
+        "(sem alterar openweather-api-key)."
     )
 
 
@@ -146,6 +158,7 @@ async def ensure_automation() -> None:
 async def main() -> None:
     await ensure_work_pool()
     await ensure_secret_block()
+    await ensure_invalid_secret_block()
     deploy_flows()
     await ensure_automation()
     print("[OK] Bootstrap concluido com sucesso.")

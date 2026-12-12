@@ -13,11 +13,30 @@ import requests
 from prefect.blocks.system import Secret
 from prefect.runtime import flow_run as prefect_flow_run
 
-from calango.config import OPENWEATHER_SECRET_BLOCK_NAME, TZ_NAME, Settings
+from calango.config import (
+    OPENWEATHER_INVALID_SECRET_BLOCK_NAME,
+    OPENWEATHER_SECRET_BLOCK_NAME,
+    TZ_NAME,
+    Settings,
+)
 from calango.domain import Municipio, OpenMeteoResult, OpenWeatherResult
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
+
+# Conjuntos deterministicos exclusivos dos cenarios controlados (nao afetam REAL)
+FALHA_PARCIAL_MUNICIPIOS = frozenset(
+    {
+        ("Uberlândia", "MG"),
+        ("Uberaba", "MG"),
+        ("Patos de Minas", "MG"),
+        ("Unaí", "MG"),
+    }
+)
+ALERTA_CONTROLADO_MUNICIPIOS = frozenset({("Uberlândia", "MG")})
+ALERTA_CONTROLADO_ACUMULADO_MM = Decimal("180.00")
+ALERTA_CONTROLADO_PREVISAO_MM = Decimal("2.50")
+ALERTA_CONTROLADO_TEMP_C = Decimal("24.00")
 
 TRANSIENT_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 MIN_TEMP_C = Decimal("-60")
@@ -69,36 +88,34 @@ class _ProviderRateLimiter:
 
 
 class _SecretCache:
-    """Cache em memoria por flow_run_id para evitar recarregar o Secret Block a cada municipio."""
+    """Cache em memoria por (flow_run_id, block_name) para evitar recarregar o Secret Block a cada municipio."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._cached_run_id: str | None = None
-        self._cached_value: str | None = None
+        self._cache: dict[tuple[str, str], str] = {}
 
-    def get_openweather_api_key(self) -> str:
+    def get_openweather_api_key(self, block_name: str = OPENWEATHER_SECRET_BLOCK_NAME) -> str:
         run_id = str(prefect_flow_run.id or "local")
+        cache_key = (run_id, block_name)
         with self._lock:
-            if self._cached_run_id == run_id and self._cached_value:
-                return self._cached_value
+            cached = self._cache.get(cache_key)
+            if cached:
+                return cached
 
             try:
-                secret_block = Secret.load(OPENWEATHER_SECRET_BLOCK_NAME)
+                secret_block = Secret.load(block_name)
                 raw_value = secret_block.get()
             except Exception as exc:
                 raise PermanentWeatherError(
-                    f"Falha ao carregar Secret Block '{OPENWEATHER_SECRET_BLOCK_NAME}': "
+                    f"Falha ao carregar Secret Block '{block_name}': "
                     f"{sanitize_error_message(str(exc))}"
                 ) from None
 
             api_key = str(raw_value).strip() if raw_value is not None else ""
             if not api_key:
-                raise PermanentWeatherError(
-                    f"Secret Block '{OPENWEATHER_SECRET_BLOCK_NAME}' vazio."
-                )
+                raise PermanentWeatherError(f"Secret Block '{block_name}' vazio.")
 
-            self._cached_run_id = run_id
-            self._cached_value = api_key
+            self._cache[cache_key] = api_key
             return api_key
 
 
@@ -146,8 +163,25 @@ def fetch_open_meteo(
     municipio: Municipio,
     data_referencia: date,
     settings: Settings,
+    origem_cenario: str = "REAL",
 ) -> OpenMeteoResult:
     """Consulta Open-Meteo e valida datas exatas (D-30..D-1 e D..D+6), unidades e valores."""
+    if (
+        origem_cenario == "TESTE_ALERTA"
+        and (municipio.municipio, municipio.uf) in ALERTA_CONTROLADO_MUNICIPIOS
+    ):
+        return OpenMeteoResult(
+            municipio=municipio.municipio,
+            uf=municipio.uf,
+            chuva_acumulada_30d_mm=ALERTA_CONTROLADO_ACUMULADO_MM,
+            chuva_prevista_7d_mm=ALERTA_CONTROLADO_PREVISAO_MM,
+            temp_atual_c=ALERTA_CONTROLADO_TEMP_C,
+            data_inicio_acumulado=data_referencia - timedelta(days=30),
+            data_fim_acumulado=data_referencia - timedelta(days=1),
+            data_inicio_previsao=data_referencia,
+            data_fim_previsao=data_referencia + timedelta(days=6),
+        )
+
     provider = "Open-Meteo"
     _rate_limiter.acquire("open-meteo", settings.open_meteo_max_rps)
 
@@ -274,10 +308,31 @@ def fetch_open_meteo(
 def fetch_openweather(
     municipio: Municipio,
     settings: Settings,
+    origem_cenario: str = "REAL",
 ) -> OpenWeatherResult:
     """Consulta OpenWeatherMap carregando a API key internamente via Prefect Secret Block."""
     provider = "OpenWeatherMap"
-    api_key = _secret_cache.get_openweather_api_key()
+    chave_mun = (municipio.municipio, municipio.uf)
+
+    if origem_cenario == "TESTE_FALHA_PARCIAL" and chave_mun in FALHA_PARCIAL_MUNICIPIOS:
+        raise PermanentWeatherError(
+            f"{provider}: falha controlada deterministica para {municipio.municipio}/{municipio.uf} "
+            "(cenario TESTE_FALHA_PARCIAL)."
+        )
+
+    if origem_cenario == "TESTE_ALERTA" and chave_mun in ALERTA_CONTROLADO_MUNICIPIOS:
+        return OpenWeatherResult(
+            municipio=municipio.municipio,
+            uf=municipio.uf,
+            temp_atual_c=ALERTA_CONTROLADO_TEMP_C,
+        )
+
+    block_name = (
+        OPENWEATHER_INVALID_SECRET_BLOCK_NAME
+        if origem_cenario == "TESTE_CHAVE_INVALIDA"
+        else OPENWEATHER_SECRET_BLOCK_NAME
+    )
+    api_key = _secret_cache.get_openweather_api_key(block_name=block_name)
     _rate_limiter.acquire("openweather", settings.openweather_max_rps)
 
     params = {

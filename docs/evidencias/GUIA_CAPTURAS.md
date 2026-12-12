@@ -39,38 +39,37 @@ Este guia orienta a coleta de evidências **reais** na Fase 06 para geração do
 
 ---
 
-## Cenário 2 — Falha Parcial Controlada (`origem_cenario=TESTE_FALHA_PARCIAL`, opcional/isolado)
+## Cenário 2 — Falha Parcial Controlada (`origem_cenario=TESTE_FALHA_PARCIAL`)
 
-Use **somente** se a coleta real do dia tiver 0 municípios suspeitos/falhos e desejar demonstrar tolerância a falha pontual (`<= 20%`) sem alterar `carteira.csv` nem misturar com dados reais:
+Executa falha determinística em exatamente **4 de 20 municípios** (`Uberlândia`, `Uberaba`, `Patos de Minas`, `Unaí`) apenas na fonte OpenWeatherMap, preservando consultas independentes no Open-Meteo e nos outros 16 municípios:
 
-1. Identifique a execução sempre com `--cenario TESTE_FALHA_PARCIAL` para manter isolamento total na coluna `execucoes_coleta.origem_cenario`.
-2. Registre claramente no `manifest.json` (`cenarios.falha_parcial_controlada`) que se trata de cenário controlado isolado.
-3. Nunca modifique `carteira.csv` original na raiz.
+```bash
+./scripts/run_coleta.sh --cenario TESTE_FALHA_PARCIAL --watch
+./scripts/inspect_audit.sh --cenario TESTE_FALHA_PARCIAL
+```
+
+- **Resultado esperado**: `4/20 = 20%` de falhas (não ultrapassa `> 20%`), coleta `Completed`, Automation dispara Flow 02 automaticamente e **no mínimo 8 apólices** são encaminhadas para `CONFERENCIA_MANUAL`.
 
 ---
 
-## Cenário 3 — Falha Generalizada com Chave Inválida (`origem_cenario=TESTE_CHAVE_INVALIDA`)
+## Cenário 3 — Alerta Preventivo Controlado (`origem_cenario=TESTE_ALERTA`)
 
-O script `scripts/collect_evidence.sh --cenario-chave-invalida` executa este cenário de forma segura:
-- **Pausa o agendamento** de `coleta-climatica/coleta-climatica-diaria` antes de alterar o Secret Block, evitando que uma coleta agendada rode com chave inválida.
-- Altera temporariamente o Secret Block `openweather-api-key` para `CHAVE_INVALIDA_TESTE_CONTROLADO`.
-- Configura `trap restore_secret_and_schedule EXIT INT TERM` para **garantir restauração automática da chave real a partir do `.env` e reativação do agendamento**, mesmo em caso de interrupção (`Ctrl+C`) ou erro.
-- Dispara `coleta-climatica-diaria` com `origem_cenario=TESTE_CHAVE_INVALIDA` (todas as chamadas OpenWeatherMap retornam HTTP 401 sem retry → taxa de falha 100% > 20% → flow termina em `Failed`).
-- Restaura o Secret Block original e o agendamento automaticamente.
-
-### Recuperação manual (caso o `trap` falhe)
+Cenário determinístico isolado que demonstra apólices elegíveis para `ALERTA` (`limite <= acumulado <= 1,2 × limite` e `previsao < 5 mm`) sem alterar `carteira.csv` nem os registros `REAL` já persistidos (para `Uberlândia/MG`: acumulado `180,00 mm`, previsão `2,50 mm`, temperaturas coerentes → `AGR-0001` e `AGR-0002` em `ALERTA` pelas regras inalteradas do Flow 02):
 
 ```bash
-docker compose --profile bootstrap run --rm bootstrap
-docker compose exec -T worker-1 prefect deployment schedule resume "coleta-climatica/coleta-climatica-diaria" --all
-docker compose exec -T worker-1 prefect deployment inspect "coleta-climatica/coleta-climatica-diaria"
+./scripts/run_coleta.sh --cenario TESTE_ALERTA --watch
+./scripts/inspect_audit.sh --cenario TESTE_ALERTA
 ```
 
-### Revisão visual obrigatória dos screenshots
+---
 
-Antes de executar `generate_evidence_pdf.py`, abra cada arquivo em `docs/evidencias/screenshots/` e confirme:
-1. Texto legível em página A4 (evite telas ultrawide sem zoom; prefira janela ~1280×800).
-2. Ausência total da chave `OPENWEATHER_API_KEY`, senhas ou URLs autenticadas em qualquer captura.
+## Cenário 4 — Falha Generalizada com Chave Inválida (`origem_cenario=TESTE_CHAVE_INVALIDA`)
+
+Utiliza o Secret Block dedicado **`openweather-api-key-invalida`** (provisionado pelo `bootstrap`), **sem nunca alterar o Secret Block real `openweather-api-key` nem o agendamento regular das 06:00**:
+
+- Realiza chamadas reais ao OpenWeatherMap com a credencial inválida → HTTP 401 sanitizado (sem URL nem chave) em 20/20 municípios (100% > 20%).
+- Persiste os resultados de falha em `calango_agro` com `origem_cenario=TESTE_CHAVE_INVALIDA` e encerra o Flow 01 em estado **`Failed`**.
+- Aguarda consolidação assíncrona do motor de eventos do Prefect e realiza verificação **paginada** na API do Prefect e no PostgreSQL comprovando **0 disparos** de `calculo-indenizacao-auto`.
 
 Execute a coleta consolidada de artefatos textuais sanitizados:
 
@@ -78,9 +77,18 @@ Execute a coleta consolidada de artefatos textuais sanitizados:
 ./scripts/collect_evidence.sh \
   --coleta-run-id <UUID_COLETA_REAL> \
   --indenizacao-run-id <UUID_INDENIZACAO_REAL> \
+  --falha-parcial-run-id <UUID_FALHA_PARCIAL> \
+  --alerta-run-id <UUID_ALERTA_COLETA> \
+  --alerta-indenizacao-run-id <UUID_ALERTA_INDENIZACAO> \
   --data <YYYY-MM-DD> \
   --cenario-chave-invalida
 ```
+
+### Revisão visual obrigatória dos screenshots
+
+Antes de executar `generate_evidence_pdf.py`, abra cada arquivo em `docs/evidencias/screenshots/` e confirme:
+1. Texto legível em página A4 (evite telas ultrawide sem zoom; prefira janela ~1280×800).
+2. Ausência total da chave `OPENWEATHER_API_KEY`, senhas ou URLs autenticadas em qualquer captura.
 
 Em seguida, capture na Prefect UI:
 - `docs/evidencias/screenshots/06a_coleta_failed_chave_invalida.png`: run `<UUID_FALHA>` em estado **Failed** com log sanitizado (sem URL nem chave).
