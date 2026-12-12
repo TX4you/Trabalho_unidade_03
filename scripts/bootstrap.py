@@ -8,10 +8,11 @@ import subprocess
 import sys
 from datetime import timedelta
 
-from prefect.automations import Automation, EventTrigger, Posture, RunDeployment
+from prefect.automations import EventTrigger, Posture, RunDeployment
 from prefect.blocks.system import Secret
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import WorkPoolCreate
+from prefect.events.schemas.automations import AutomationCore
 from prefect.exceptions import ObjectNotFound
 
 WORK_POOL_NAME = os.getenv("WORK_POOL_NAME", "calango-pool").strip() or "calango-pool"
@@ -93,7 +94,7 @@ async def ensure_automation() -> None:
         coleta_dep = await client.read_deployment_by_name(COLETA_DEPLOYMENT_FQN)
         indenizacao_dep = await client.read_deployment_by_name(INDENIZACAO_DEPLOYMENT_FQN)
 
-        automation_spec = Automation(
+        automation_spec = AutomationCore(
             name=AUTOMATION_NAME,
             description=(
                 "Dispara calculo-indenizacao exclusivamente quando o deployment "
